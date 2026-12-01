@@ -10,7 +10,8 @@ if (location.protocol === 'alethra:') {
   });
 } else if (location.protocol === 'http:' || location.protocol === 'https:') {
   // Samakan identitas browser dengan Chrome asli (dibutuhkan untuk login Google)
-  try {
+  // Pemalsuan identitas hanya untuk Google; di situs lain (Cloudflare dll.) biarkan asli agar tidak terdeteksi tidak konsisten
+  if (/(^|\.)(google\.com|youtube\.com|gstatic\.com)$/i.test(location.hostname)) try {
     const cv = String(process.versions.chrome), maj = cv.split('.')[0];
     webFrame.executeJavaScript(`(() => {
       try {

@@ -1,4 +1,4 @@
-const { app, BrowserWindow, WebContentsView, session, protocol, Menu, MenuItem, ipcMain, dialog, shell, nativeTheme, clipboard, nativeImage } = require('electron');
+const { app, BrowserWindow, WebContentsView, session, protocol, Menu, MenuItem, ipcMain, dialog, shell, nativeTheme, clipboard, nativeImage, screen } = require('electron');
 const fs = require('fs'), path = require('path');
 const ctx = require('./ctx');
 const U = require('./util');
@@ -154,7 +154,7 @@ function layout() {
   const [w, h] = win.getContentSize();
   const top = htmlFs && fsId != null ? 0 : (htmlFs ? 0 : chromeH);
   const G = lastGeo = geometry(w, h, top);
-  ctx.tabs.forEach(t => { const r = G.rects[t.id]; t.view.setVisible(!!r); if (r) t.view.setBounds(t.emu ? emuApply(t, r) : r); });
+  ctx.tabs.forEach(t => { const r = G.rects[t.id]; t.view.setVisible(!!r); if (r) { t.view.setBounds(t.emu ? emuApply(t, r) : r); ensureLoaded(t); } });
   ctx.sendChrome('split', G.chrome);
   renderOverlay();
   noteLayout(true); miniLayout(true); clipLayout(true); xlLayout(true); smLayout(true);
@@ -279,10 +279,21 @@ function createTab(url, o = {}) {
   win.contentView.addChildView(view);
   if (overlay) win.contentView.addChildView(overlay);
   wire(t);
+  if (o.lazy && o.activate === false && /^https?:/i.test(url || '')) {
+    // Pemulihan sesi: tab latar belakang TIDAK dimuat dulu (agar video/musik tidak autoplay). Dimuat saat tab dibuka.
+    t.lazy = url; t.url = url; if (o.title) t.title = String(o.title).slice(0, 200);
+    pushTabs();
+    return t;
+  }
   if (o.activate !== false) selectTab(t.id);
   go(t, url || 'alethra://home');
   pushTabs();
   return t;
+}
+function ensureLoaded(t) {
+  if (!t || !t.lazy) return;
+  const u = t.lazy; t.lazy = null;
+  go(t, u);
 }
 function go(t, url) {
   if (!url) return;
@@ -1843,7 +1854,7 @@ function menuAction(id) {
 function saveSessionSoon() { clearTimeout(saveT); saveT = setTimeout(saveSession, 1500); }
 function saveSession() {
   const keep = ctx.tabs.filter(t => !t.incog && t.url && !t.url.startsWith('alethra://error'));
-  ctx.sess.data = { tabs: keep.map(t => ({ u: t.url, p: t.pinned ? 1 : 0, g: t.group || 0 })), groups: ctx.groups.filter(g => keep.some(t => t.group === g.id)), active: Math.max(0, keep.findIndex(t => t.id === activeId)) };
+  ctx.sess.data = { tabs: keep.map(t => ({ u: t.lazy || t.url, p: t.pinned ? 1 : 0, g: t.group || 0, t: t.title || '' })), groups: ctx.groups.filter(g => keep.some(t => t.group === g.id)), active: Math.max(0, keep.findIndex(t => t.id === activeId)) };
   ctx.sess.flush();
 }
 
@@ -1877,7 +1888,7 @@ const API = {
     // submenu grup: grup yang ada (dengan titik berwarna) + grup baru
     const groupItems = ctx.groups.map(g => ({ label: (g.name || GCOLORS[g.color][0]) + (t.group === g.id ? '  ✓' : ''), icon: dotIcon(GCOLORS[g.color][1]), enabled: t.group !== g.id, click: () => addToGroup(id, g.id) }));
     Menu.buildFromTemplate([
-      { label: 'Muat ulang', click: () => wc.reload() },
+      { label: 'Muat ulang', click: () => { if (t.lazy) ensureLoaded(t); else wc.reload(); } },
       { label: 'Duplikat tab', click: () => createTab(t.url, { incog: t.incog, index: i + 1 }) },
       { label: t.muted ? 'Aktifkan suara tab' : 'Bisukan tab', click: () => API['tab.mute'](null, id) },
       { type: 'separator' },
@@ -1924,7 +1935,7 @@ const API = {
   },
   'nav.back': () => curWC().navigationHistory.goBack(),
   'nav.forward': () => curWC().navigationHistory.goForward(),
-  'nav.reload': () => curWC().reload(),
+  'nav.reload': () => { const t = curTab(); if (t && t.lazy) return ensureLoaded(t); curWC().reload(); },
   'nav.stop': () => curWC().stop(),
   'nav.home': () => go(curTab(), 'alethra://home'),
   'nav.to': (e, u) => { const t = tabByWc(e.sender); if (t && /^(https?|alethra):/.test(u)) go(t, u); },
@@ -2220,10 +2231,31 @@ ipcMain.handle('api', async (e, name, ...args) => {
 });
 
 /* ================= jendela & siklus hidup ================= */
+// Ukuran & posisi jendela diingat. Pertama kali dibuka: langsung maksimal (memenuhi layar).
+function initialWinState() {
+  const ws = (ctx.winState && ctx.winState.data) || {};
+  const wa = screen.getPrimaryDisplay().workArea;
+  const st = { width: Math.min(1320, wa.width), height: Math.min(840, wa.height), maximized: ws.maximized !== false };
+  const b = ws.bounds;
+  if (b && b.width >= 640 && b.height >= 420) {
+    const vis = screen.getAllDisplays().some(d => { const a = d.workArea; return b.x < a.x + a.width - 80 && b.x + b.width > a.x + 80 && b.y >= a.y - 10 && b.y < a.y + a.height - 80; });
+    if (vis) { st.x = b.x; st.y = b.y; st.width = b.width; st.height = b.height; }
+  }
+  return st;
+}
+function saveWinState() {
+  try {
+    if (!win || win.isDestroyed() || !ctx.winState) return;
+    if (win.isFullScreen() || win.isMinimized()) return;
+    ctx.winState.data = { bounds: win.getNormalBounds(), maximized: win.isMaximized() };
+    ctx.winState.flush();
+  } catch {}
+}
 function createWindow() {
   const c = barColors();
+  const WS = initialWinState();
   win = new BrowserWindow({
-    width: 1320, height: 840, minWidth: 640, minHeight: 420, show: false, backgroundColor: c.color, title: 'Alethra',
+    x: WS.x, y: WS.y, width: WS.width, height: WS.height, minWidth: 640, minHeight: 420, show: false, backgroundColor: c.color, title: 'Alethra',
     icon: path.join(__dirname, '..', '..', 'build', 'icon.png'), autoHideMenuBar: true,
     titleBarStyle: 'hidden', titleBarOverlay: { color: c.color, symbolColor: c.symbolColor, height: 40 },
     webPreferences: { preload: path.join(__dirname, '..', 'preload', 'internal.js'), sandbox: true, contextIsolation: true, nodeIntegration: false }
@@ -2242,7 +2274,7 @@ function createWindow() {
   win.contentView.addChildView(fsBar); fsBar.setVisible(false);
   fsBar.webContents.loadURL('alethra://app/ui/fsbar.html');
   chromeWC.loadURL('alethra://app/ui/chrome.html');
-  win.once('ready-to-show', () => win.show());
+  win.once('ready-to-show', () => { if (WS.maximized) win.maximize(); win.show(); });
   setTimeout(() => { if (win && !win.isDestroyed() && !win.isVisible()) { log('ready-to-show tidak muncul, memaksa tampil'); win.show(); } }, 4000);
   chromeWC.on('did-fail-load', (_e, code, desc, u) => { log('UI gagal dimuat', code, desc, u); dialog.showErrorBox('Alethra: UI gagal dimuat', code + ' ' + desc + '\n' + u); });
   chromeWC.on('render-process-gone', (_e, d) => log('UI crash', JSON.stringify(d)));
@@ -2253,7 +2285,7 @@ function createWindow() {
   win.on('minimize', () => { lastLeft = Date.now(); });
   const back = () => { if (Date.now() - lastLeft > (setting('lock').grace || 0)) lockApp(); };
   win.on('focus', back); win.on('restore', back);
-  win.on('close', () => { saveSession(); });
+  win.on('close', () => { saveSession(); saveWinState(); });
   win.on('closed', () => { win = null; });
   chromeWC.on('did-finish-load', () => { if (!ctx.booted) { ctx.booted = true; try { boot(); } catch (e) { log('BOOT', e); } } });
 }
@@ -2270,7 +2302,7 @@ function boot() {
     if (Array.isArray(sd.groups)) ctx.groups = sd.groups.filter(g => g && GCOLORS[g.color] && list.some(x => x.g === g.id)).map(g => ({ id: g.id | 0, name: String(g.name || '').slice(0, 30), color: g.color, collapsed: !!g.collapsed }));
     groupSeq = ctx.groups.reduce((m, g) => Math.max(m, g.id), 0);
     const a = sd.active || 0;
-    list.forEach((x, i) => createTab(x.u, { activate: full && i === a, pinned: !!x.p, group: x.p ? null : (x.g || null) }));
+    list.forEach((x, i) => createTab(x.u, { activate: full && i === a, lazy: !(full && i === a), title: x.t, pinned: !!x.p, group: x.p ? null : (x.g || null) }));
     cleanGroups(); restored = full;
   }
   urls.forEach(u => createTab(u));
@@ -2299,6 +2331,7 @@ app.whenReady().then(() => {
   ctx.pw = new Store(ctx.dataDir, 'passwords.json', []);
   ctx.off = new Store(ctx.dataDir, 'offline.json', []);
   ctx.sess = new Store(ctx.dataDir, 'session.json', {});
+  ctx.winState = new Store(ctx.dataDir, 'window.json', {});
   ctx.notes = new Store(ctx.dataDir, 'notes.json', {});
   ctx.clips = new Store(ctx.dataDir, 'clips.json', {});
   ctx.play = new Store(ctx.dataDir, 'play.json', {});

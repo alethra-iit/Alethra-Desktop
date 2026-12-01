@@ -136,10 +136,17 @@ function setupSession(ses, incog) {
     const h = d.requestHeaders;
     if (!/^https?:/i.test(d.url)) return cb({ requestHeaders: h });
     if (setting('dnt')) { h['DNT'] = '1'; h['Sec-GPC'] = '1'; }
-    // Samakan header Client Hints dengan Chrome asli (Electron tidak menyertakan brand "Google Chrome")
-    for (const k of Object.keys(h)) if (/^sec-ch-ua/i.test(k)) delete h[k];
+    // Samakan header Client Hints dengan Chrome asli HANYA untuk Google (login Google).
+    // Situs lain (terutama Cloudflare Turnstile) membandingkan header dengan fingerprint asli browser;
+    // memalsukannya membuat verifikasi gagal berulang, jadi biarkan nilai bawaan Chromium.
     const mob = !!(isMobileSite(U.hostOf(d.url)) || (tabOfReq(d) || {}).emu);
-    h['sec-ch-ua'] = CH_BRANDS_HDR; h['sec-ch-ua-mobile'] = mob ? '?1' : '?0'; h['sec-ch-ua-platform'] = mob ? '"Android"' : '"Windows"';
+    if (U.matchDomain(U.hostOf(d.url), ['google.com', 'gstatic.com', 'googleapis.com', 'youtube.com', 'googleusercontent.com'])) {
+      for (const k of Object.keys(h)) if (/^sec-ch-ua/i.test(k)) delete h[k];
+      h['sec-ch-ua'] = CH_BRANDS_HDR; h['sec-ch-ua-mobile'] = mob ? '?1' : '?0'; h['sec-ch-ua-platform'] = mob ? '"Android"' : '"Windows"';
+    } else if (mob) {
+      for (const k of Object.keys(h)) if (/^sec-ch-ua/i.test(k)) delete h[k];
+      h['sec-ch-ua-mobile'] = '?1'; h['sec-ch-ua-platform'] = '"Android"';
+    }
     const t = tabOfReq(d);
     if (t) {
       const th = U.hostOf(t.url);
