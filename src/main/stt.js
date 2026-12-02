@@ -115,6 +115,7 @@ function inject() {
   if (!S) return;
   const wc = S.tab.view.webContents; if (wc.isDestroyed()) return stop();
   const cfg = { tok: S.tok, mode: SV.setting('stspeed'), off: offlineOn(), vosk: false, live: false, aud: audCfg() };
+  try { wc.send('al:expose'); } catch {}
   wc.executeJavaScript(`window.__alSttCfg=${JSON.stringify(cfg)};` + H.script('stt.js')).catch(() => setStatus('Gagal memasang penangkap suara'));
 }
 function start(tab) {

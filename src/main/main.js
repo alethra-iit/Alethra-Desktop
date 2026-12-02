@@ -402,7 +402,7 @@ function wire(t) {
     t.url = wc.getURL() || t.url;
     const u = t.url;
     if (/^alethra:\/\/home/.test(u) === false && t.trOn && /^https?:/.test(u)) startPageTr(t);
-    if (/^https?:/.test(u) && setting('tr')) wc.executeJavaScript(`window.__alCfg={on:true,lang:${JSON.stringify(setting('trLang'))},hide:${!!setting('trhide')}};` + injectScript('translate.js')).catch(() => {});
+    if (/^https?:/.test(u) && setting('tr')) { try { wc.send('al:expose'); } catch {} } if (/^https?:/.test(u) && setting('tr')) wc.executeJavaScript(`window.__alCfg={on:true,lang:${JSON.stringify(setting('trLang'))},hide:${!!setting('trhide')}};` + injectScript('translate.js')).catch(() => {});
     pushTabs();
   });
   wc.on('did-fail-load', (_e, code, desc, url, isMain) => {
@@ -444,10 +444,10 @@ function wire(t) {
 }
 const injects = {};
 function injectScript(name) { return injects[name] || (injects[name] = fs.readFileSync(path.join(__dirname, '..', 'inject', name), 'utf8')); }
-function startPageTr(t) { t.view.webContents.executeJavaScript(injectScript('pagetr.js') + `;window.__alPT&&window.__alPT.start(${JSON.stringify((t.trFrom && U.TR_LANGS[t.trFrom] ? t.trFrom + '>' : '') + (t.trTo || setting('trLang')))})`).catch(() => {}); }
+function startPageTr(t) { try { t.view.webContents.send('al:expose'); } catch {} t.view.webContents.executeJavaScript(injectScript('pagetr.js') + `;window.__alPT&&window.__alPT.start(${JSON.stringify((t.trFrom && U.TR_LANGS[t.trFrom] ? t.trFrom + '>' : '') + (t.trTo || setting('trLang')))})`).catch(() => {}); }
 function injectTrAll() {
   const on = !!setting('tr');
-  ctx.tabs.forEach(t => { if (!/^https?:/.test(t.url)) return; t.view.webContents.executeJavaScript(`window.__alCfg={on:${on},lang:${JSON.stringify(setting('trLang'))},hide:${!!setting('trhide')}};` + (on ? injectScript('translate.js') : '')).catch(() => {}); });
+  ctx.tabs.forEach(t => { if (!/^https?:/.test(t.url)) return; if (on) { try { t.view.webContents.send('al:expose'); } catch {} } t.view.webContents.executeJavaScript(`window.__alCfg={on:${on},lang:${JSON.stringify(setting('trLang'))},hide:${!!setting('trhide')}};` + (on ? injectScript('translate.js') : '')).catch(() => {}); });
 }
 function sttToggle() {
   const t = curTab(); if (!t) return;
@@ -638,12 +638,12 @@ ipcMain.on('page:init', (e) => {
   let js = '';
   try {
     const u = e.senderFrame.url, h = U.hostOf(u);
-    if (SV.cfActive(e.sender.id) || SV.cfIsReq(u) || (h && (h === 'challenges.cloudflare.com' || h.endsWith('.challenges.cloudflare.com')))) { e.returnValue = { js: '' }; return; }   // Cloudflare Safe Mode
+    if (SV.cfActive(e.sender.id) || SV.cfIsReq(u) || (h && (h === 'challenges.cloudflare.com' || h.endsWith('.challenges.cloudflare.com')))) { e.returnValue = { js: '', br: false }; return; }   // Cloudflare Safe Mode
     if (h && setting('adblock') && U.matchDomain(h, ['youtube.com'])) js += injectScript('adblock.js') + '\n';
     if (h && setting('sadblock')) js += `window.__alOff=${JSON.stringify(setting('sadoff') || [])};window.__alCss=${JSON.stringify(injectScript('adcss.txt'))};` + injectScript('siteads.js') + '\n';
     if (h && setting('tr') && e.senderFrame === e.sender.mainFrame) js += `window.__alCfg={on:true,lang:${JSON.stringify(setting('trLang'))},hide:${!!setting('trhide')}};` + injectScript('translate.js') + '\n';
   } catch {}
-  e.returnValue = { js };
+  e.returnValue = { js, br: /__alCfg=\{on:true/.test(js) };
 });
 
 /* ================= navigasi dari omnibox ================= */

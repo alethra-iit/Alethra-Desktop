@@ -32,22 +32,31 @@ if (location.protocol === 'alethra:') {
       } catch (e) {}
     })();`).catch(() => {});
   } catch (e) {}
+  let cfg = null;
   try {
-    const cfg = ipcRenderer.sendSync('page:init', location.href);
+    cfg = ipcRenderer.sendSync('page:init', location.href);
     if (cfg && cfg.js) webFrame.executeJavaScript(cfg.js).catch(() => {});
   } catch (e) {}
-  if (window.top === window) {
-    contextBridge.exposeInMainWorld('AlethraTr', {
-      translate: (id, t, l) => ipcRenderer.send('tr:one', id, String(t), String(l)),
-      translateBatch: (id, j, l) => ipcRenderer.send('tr:batch', id, String(j), String(l))
-    });
-    // Jembatan Terjemahan Suara (dipakai skrip stt.js; main memeriksa token & tab aktif)
-    contextBridge.exposeInMainWorld('AlSTT', {
-      chunk: (tok, b64, mime, t0, t1) => ipcRenderer.send('stt:chunk', String(tok), String(b64), String(mime), Number(t0), Number(t1)),
-      status: (tok, t) => ipcRenderer.send('stt:status', String(tok), String(t)),
-      partial: () => {}, pcm: () => {}, pcmEnd: () => {}, canPartial: () => false
-    });
-  }
+  // Jembatan terjemahan/suara TIDAK dipasang di setiap halaman (global tak lazim bisa jadi sidik jari bagi Cloudflare).
+  // Dipasang hanya saat terjemahan/suara dipakai: main mengirim 'al:expose' sebelum menyuntik skrip.
+  let bridged = false;
+  const exposeBridges = () => {
+    if (bridged || window.top !== window) return; bridged = true;
+    try {
+      contextBridge.exposeInMainWorld('AlethraTr', {
+        translate: (id, t, l) => ipcRenderer.send('tr:one', id, String(t), String(l)),
+        translateBatch: (id, j, l) => ipcRenderer.send('tr:batch', id, String(j), String(l))
+      });
+      // Jembatan Terjemahan Suara (dipakai skrip stt.js; main memeriksa token & tab aktif)
+      contextBridge.exposeInMainWorld('AlSTT', {
+        chunk: (tok, b64, mime, t0, t1) => ipcRenderer.send('stt:chunk', String(tok), String(b64), String(mime), Number(t0), Number(t1)),
+        status: (tok, t) => ipcRenderer.send('stt:status', String(tok), String(t)),
+        partial: () => {}, pcm: () => {}, pcmEnd: () => {}, canPartial: () => false
+      });
+    } catch (e) {}
+  };
+  ipcRenderer.on('al:expose', exposeBridges);
+  if (window.top === window && cfg && cfg.br) exposeBridges();
 
   // ---- Sandi: tawarkan simpan & isi otomatis (hanya saat kolom diklik) ----
   const TEXTY = /^(text|email|tel|search|)$/i;
