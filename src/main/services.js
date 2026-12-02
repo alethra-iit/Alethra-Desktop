@@ -135,6 +135,35 @@ const cfHostOk = (h) => !!h && (h === 'cloudflare.com' || h.endsWith('.cloudflar
 function cfIsReq(u) { try { const x = new URL(u); return x.hostname === 'challenges.cloudflare.com' || x.hostname.endsWith('.challenges.cloudflare.com') || x.pathname.startsWith('/cdn-cgi/challenge-platform') || x.pathname.startsWith('/cdn-cgi/l/chk_') || x.search.includes('__cf_chl_'); } catch { return false; } }
 const cfTouch = (id) => { if (id != null) cfUntil.set(id, Date.now() + CF_SAFE_MS); };
 const cfActive = (id) => id != null && (cfUntil.get(id) || 0) > Date.now();
+/* ---------- Daftar domain iklan/pelacak (sama dengan versi Android: inject/adhosts.txt, ±100 ribu domain) ---------- */
+let adSet = null, adLoading = false;
+const AD_SMALL = new Set(U.AD_DOMAINS || []);
+function loadAdSet() {
+  if (adSet || adLoading) return; adLoading = true;
+  fs.readFile(path.join(__dirname, '..', 'inject', 'adhosts.txt'), 'utf8', (e, txt) => {
+    if (e) { adLoading = false; return; }
+    const s = new Set(); for (const l of txt.split('\n')) { const t = l.trim(); if (t) s.add(t); }
+    adSet = s;
+  });
+}
+function adHostHit(host) {
+  if (!adSet) loadAdSet();
+  let h = host;
+  for (;;) {
+    if (AD_SMALL.has(h) || (adSet && adSet.has(h))) return true;
+    const i = h.indexOf('.'); if (i < 0) return false;
+    h = h.slice(i + 1); if (h.indexOf('.') < 0) return false;
+  }
+}
+// Pola URL pihak ketiga yang hampir pasti iklan (hanya untuk permintaan lintas situs)
+const AD_PATH_RX = /(^|\/)(pagead|adserver|adsbygoogle|adsense|prebid|adframe|ad-frame|ad_frame|adview|banner[-_]?ads?|ad[-_]?banner)([\/._-]|$)/i;
+
+/* ---------- Log diagnostik Cloudflare (Ctrl+Alt+Shift+C) ---------- */
+const cfLog = [];
+function cfAdd(m) { cfLog.push(new Date().toTimeString().slice(0, 8) + ' ' + String(m).slice(0, 220)); if (cfLog.length > 250) cfLog.shift(); }
+const cfShort = (u) => String(u || '').replace(/[?#].*$/, '').slice(0, 110);
+const blockedLog = [];
+function cfLogGet() { return { log: cfLog.slice(), blocked: blockedLog.slice() }; }
 const sessionsDone = new Set();
 function tabOfReq(d) { return d.webContentsId ? ctx.tabs.find(t => t.view.webContents.id === d.webContentsId) : null; }
 function setupSession(ses, incog) {
@@ -149,7 +178,7 @@ function setupSession(ses, incog) {
     if (!/^https?:/i.test(u)) return cb({});
     const main = d.resourceType === 'mainFrame';
     let host; try { host = new URL(u).hostname.toLowerCase(); } catch { return cb({}); }
-    if (cfIsReq(u)) { cfTouch(d.webContentsId); return cb({}); }      // milik Cloudflare: jangan disentuh
+    if (cfIsReq(u)) { cfTouch(d.webContentsId); cfAdd('REQ ' + d.method + ' ' + d.resourceType + ' ' + cfShort(u)); return cb({}); }      // milik Cloudflare: jangan disentuh
     if (cfHostOk(host) || cfActive(d.webContentsId)) return cb({});   // selama verifikasi: tidak ada pemblokiran
     if (main && u.startsWith('http:') && setting('httpsOnly') && !/^(localhost|\d+\.\d+\.\d+\.\d+|.*\.local)$/.test(host)) {
       const t = tabOfReq(d); if (t) t.upgraded = u;
@@ -164,11 +193,16 @@ function setupSession(ses, incog) {
           if (p.startsWith('/pagead/') || p.startsWith('/api/stats/ads') || p.startsWith('/ptracking') || p.startsWith('/get_midroll_') || p.includes('/ad_break')) return cb({ cancel: true });
         }
       }
-      if (setting('sadblock') && U.matchDomain(host, U.AD_DOMAINS)) {
+      let adHit = false;
+      if (setting('sadblock')) {
+        adHit = adHostHit(host);
+        if (!adHit && page && U.siteOf(page) !== U.siteOf(host)) { try { adHit = AD_PATH_RX.test(new URL(u).pathname); } catch {} }
+      }
+      if (adHit) {
         const off = setting('sadoff') || [];
         const pageOff = page && U.matchDomain(page, off);
-        const same = page && (page === host || page.endsWith('.' + host) || host.endsWith('.' + page));
-        if (!pageOff && !same) return cb({ cancel: true });
+        const same = page && (page === host || page.endsWith('.' + host) || host.endsWith('.' + page) || U.siteOf(page) === U.siteOf(host));
+        if (!pageOff && !same) { blockedLog.push(cfShort(u)); if (blockedLog.length > 40) blockedLog.shift(); return cb({ cancel: true }); }
       }
     }
     cb({});
@@ -200,6 +234,9 @@ function setupSession(ses, incog) {
     }
     cb({ requestHeaders: h });
   });
+  const cfRel = (d) => cfIsReq(d.url) || cfHostOk((() => { try { return new URL(d.url).hostname; } catch { return ''; } })()) || cfActive(d.webContentsId);
+  ses.webRequest.onCompleted((d) => { try { if (cfRel(d)) cfAdd('HTTP ' + d.statusCode + ' ' + d.resourceType + ' ' + cfShort(d.url)); } catch {} });
+  ses.webRequest.onErrorOccurred((d) => { try { if (cfRel(d) || d.error !== 'net::ERR_ABORTED') { if (cfRel(d)) cfAdd('ERR ' + d.error + ' ' + cfShort(d.url)); } } catch {} });
   ses.webRequest.onHeadersReceived((d, cb) => {
     try {   // halaman tantangan Cloudflare: cf-mitigated: challenge
       if (d.resourceType === 'mainFrame' && d.responseHeaders) for (const k of Object.keys(d.responseHeaders)) if (k.toLowerCase() === 'cf-mitigated' && String(d.responseHeaders[k]).includes('challenge')) cfTouch(d.webContentsId);
@@ -472,4 +509,4 @@ function applyDoh() {
 
 module.exports = { CHROME_MAJOR, trOne, mmOne, DEFAULTS, setting, saveSetting, UA, MOBILE_UA, isMobileSite, localOk, offDir, setupSession, getPerm, setPerm, listPerms, PERM_LABEL,
   dlAct, recordSaved, listDownloads, dlSummary, dlPush, dlDir, pwFind, pwPut, dec, enc, initTranslate, saveOffline, exportBookmarksHtml, importBookmarksHtml,
-  verifyPin, setPin, hashPin, clearData, applyDoh, EXT, cfActive, cfTouch, cfIsReq, applyUa };
+  verifyPin, setPin, hashPin, clearData, applyDoh, EXT, cfActive, cfTouch, cfIsReq, applyUa, cfLogGet, cfAdd };

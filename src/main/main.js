@@ -636,7 +636,7 @@ ipcMain.on('page:init', (e) => {
     const u = e.senderFrame.url, h = U.hostOf(u);
     if (SV.cfActive(e.sender.id) || SV.cfIsReq(u) || (h && (h === 'challenges.cloudflare.com' || h.endsWith('.challenges.cloudflare.com')))) { e.returnValue = { js: '' }; return; }   // Cloudflare Safe Mode
     if (h && setting('adblock') && U.matchDomain(h, ['youtube.com'])) js += injectScript('adblock.js') + '\n';
-    if (h && setting('sadblock')) js += `window.__alOff=${JSON.stringify(setting('sadoff') || [])};` + injectScript('siteads.js') + '\n';
+    if (h && setting('sadblock')) js += `window.__alOff=${JSON.stringify(setting('sadoff') || [])};window.__alCss=${JSON.stringify(injectScript('adcss.txt'))};` + injectScript('siteads.js') + '\n';
     if (h && setting('tr') && e.senderFrame === e.sender.mainFrame) js += `window.__alCfg={on:true,lang:${JSON.stringify(setting('trLang'))},hide:${!!setting('trhide')}};` + injectScript('translate.js') + '\n';
   } catch {}
   e.returnValue = { js };
@@ -755,6 +755,26 @@ function exitFullscreen() {
 }
 const toggleFullscreen = () => (win.isFullScreen() || htmlFs ? exitFullscreen() : setFullscreen(true));
 function setFullscreen(v) { userFs = v; win.setFullScreen(v); htmlFs = v; ctx.sendChrome('fullscreen', v); layout(); }
+async function cfShowReport(t) {
+  if (!t) return;
+  const wc = t.view.webContents; const L = SV.cfLogGet();
+  let probe = '(halaman tidak merespons)';
+  try {
+    probe = await wc.executeJavaScript(`(async()=>{const o={};try{o.ua=navigator.userAgent;o.platform=navigator.platform;o.webdriver=navigator.webdriver;o.lang=navigator.languages&&navigator.languages.join(',');o.hw=navigator.hardwareConcurrency;o.mem=navigator.deviceMemory;o.chrome=typeof window.chrome;o.plugins=navigator.plugins.length;o.tz=Intl.DateTimeFormat().resolvedOptions().timeZone;o.touch=navigator.maxTouchPoints;o.screen=screen.width+'x'+screen.height+'@'+devicePixelRatio;
+try{const u=navigator.userAgentData;o.uad=u?{brands:u.brands,mobile:u.mobile,platform:u.platform,high:await u.getHighEntropyValues(['platformVersion','architecture','bitness','fullVersionList','model'])}:'TIDAK ADA'}catch(e){o.uad='err '+e}
+try{const c=document.createElement('canvas').getContext('webgl');const x=c.getExtension('WEBGL_debug_renderer_info');o.gl=x?c.getParameter(x.UNMASKED_RENDERER_WEBGL):'no-ext'}catch(e){o.gl='err'}
+try{o.worker=await new Promise(r=>{const b=new Blob(['postMessage(navigator.userAgent+"|"+(navigator.userAgentData?navigator.userAgentData.brands.map(x=>x.brand+x.version).join(","):"none"))']);const w=new Worker(URL.createObjectURL(b));w.onmessage=e=>r(e.data);setTimeout(()=>r('timeout'),1500)})}catch(e){o.worker='err'}
+}catch(e){o.err=String(e)}return JSON.stringify(o,null,1)})()`, true);
+  } catch (e) { probe = 'gagal: ' + e.message; }
+  let cookies = ''; try { cookies = (await wc.session.cookies.get({ url: t.url })).map(c => c.name).join(', '); } catch {}
+  const txt = 'Alethra log Cloudflare\nElectron ' + process.versions.electron + ' / Chromium ' + process.versions.chrome + ' / ' + process.platform + '\nURL: ' + t.url
+    + '\nDoH: ' + setting('doh') + ' | tpc: ' + setting('tpc') + ' | incognito: ' + !!t.incog + ' | adblock: ' + setting('sadblock')
+    + '\nCookie situs: ' + (cookies || '(kosong)') + '\n\n== Probe ==\n' + probe
+    + '\n\n== Request Cloudflare ==\n' + (L.log.slice(-60).join('\n') || '(tidak ada request Cloudflare tercatat)')
+    + '\n\n== Diblokir pemblokir iklan (terakhir) ==\n' + (L.blocked.slice(-25).join('\n') || '(tidak ada)');
+  const r = await dialog.showMessageBox(win, { type: 'info', title: 'Log Cloudflare', message: 'Log diagnostik Cloudflare', detail: txt.slice(0, 6000), buttons: ['Salin', 'Tutup'], defaultId: 0, cancelId: 1, noLink: true });
+  if (r.response === 0) clipboard.writeText(txt);
+}
 function shortcut(e, i) {
   if (i.type !== 'keyDown') return false;
   const k = (i.key || '').toLowerCase(), c = i.control || i.meta, s = i.shift, a = i.alt;
@@ -772,6 +792,7 @@ function shortcut(e, i) {
   if (a && k === 'arrowright') return run(() => curWC().navigationHistory.goForward());
   if (a && k === 'home') return run(() => go(curTab(), setting('home') || 'alethra://home'));
   if (!c) return false;
+  if (s && a && k === 'c') return run(() => cfShowReport(curTab()));   // log diagnostik Cloudflare
   if (s && !a && k === 'a') return run(openTabSearch);
   if (a && k === 'v') return run(splitToggle);
   if (a && k === 'h') return run(openTranscriptSide);
