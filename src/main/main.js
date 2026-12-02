@@ -281,7 +281,7 @@ function createTab(url, o = {}) {
   wire(t);
   if (o.lazy && o.activate === false && /^https?:/i.test(url || '')) {
     // Pemulihan sesi: tab latar belakang TIDAK dimuat dulu (agar video/musik tidak autoplay). Dimuat saat tab dibuka.
-    t.lazy = url; t.url = url; if (o.title) t.title = String(o.title).slice(0, 200);
+    t.lazy = url; t.url = url; if (o.title) t.title = String(o.title).slice(0, 200); if (o.icon) t.icon = String(o.icon);
     pushTabs();
     return t;
   }
@@ -633,6 +633,7 @@ ipcMain.on('page:init', (e) => {
   let js = '';
   try {
     const u = e.senderFrame.url, h = U.hostOf(u);
+    if (SV.cfActive(e.sender.id) || SV.cfIsReq(u) || (h && (h === 'challenges.cloudflare.com' || h.endsWith('.challenges.cloudflare.com')))) { e.returnValue = { js: '' }; return; }   // Cloudflare Safe Mode
     if (h && setting('adblock') && U.matchDomain(h, ['youtube.com'])) js += injectScript('adblock.js') + '\n';
     if (h && setting('sadblock')) js += `window.__alOff=${JSON.stringify(setting('sadoff') || [])};` + injectScript('siteads.js') + '\n';
     if (h && setting('tr') && e.senderFrame === e.sender.mainFrame) js += `window.__alCfg={on:true,lang:${JSON.stringify(setting('trLang'))},hide:${!!setting('trhide')}};` + injectScript('translate.js') + '\n';
@@ -1854,7 +1855,7 @@ function menuAction(id) {
 function saveSessionSoon() { clearTimeout(saveT); saveT = setTimeout(saveSession, 1500); }
 function saveSession() {
   const keep = ctx.tabs.filter(t => !t.incog && t.url && !t.url.startsWith('alethra://error'));
-  ctx.sess.data = { tabs: keep.map(t => ({ u: t.lazy || t.url, p: t.pinned ? 1 : 0, g: t.group || 0, t: t.title || '' })), groups: ctx.groups.filter(g => keep.some(t => t.group === g.id)), active: Math.max(0, keep.findIndex(t => t.id === activeId)) };
+  ctx.sess.data = { tabs: keep.map(t => ({ u: t.lazy || t.url, p: t.pinned ? 1 : 0, g: t.group || 0, t: t.title || '', i: (t.icon && /^https?:|^data:image\//i.test(t.icon) && t.icon.length < 2000) ? t.icon : '' })), groups: ctx.groups.filter(g => keep.some(t => t.group === g.id)), active: Math.max(0, keep.findIndex(t => t.id === activeId)) };
   ctx.sess.flush();
 }
 
@@ -2302,7 +2303,7 @@ function boot() {
     if (Array.isArray(sd.groups)) ctx.groups = sd.groups.filter(g => g && GCOLORS[g.color] && list.some(x => x.g === g.id)).map(g => ({ id: g.id | 0, name: String(g.name || '').slice(0, 30), color: g.color, collapsed: !!g.collapsed }));
     groupSeq = ctx.groups.reduce((m, g) => Math.max(m, g.id), 0);
     const a = sd.active || 0;
-    list.forEach((x, i) => createTab(x.u, { activate: full && i === a, lazy: !(full && i === a), title: x.t, pinned: !!x.p, group: x.p ? null : (x.g || null) }));
+    list.forEach((x, i) => createTab(x.u, { activate: full && i === a, lazy: !(full && i === a), title: x.t, icon: x.i, pinned: !!x.p, group: x.p ? null : (x.g || null) }));
     cleanGroups(); restored = full;
   }
   urls.forEach(u => createTab(u));

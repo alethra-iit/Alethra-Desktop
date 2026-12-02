@@ -55,8 +55,10 @@ function saveSetting(k, v) { S()[k] = v; ctx.settings.save(); }
 
 /* ---------- UA ---------- */
 const CHROME = process.versions.chrome;
-const UA = `Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${CHROME} Safari/537.36`;
-const MOBILE_UA = `Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${CHROME} Mobile Safari/537.36`;
+// Chrome asli memakai UA "tereduksi" (Chrome/MAJOR.0.0.0). Versi penuh di UA = tanda bukan Chrome asli bagi Cloudflare.
+const CHROME_RED = String(CHROME).split('.')[0] + '.0.0.0';
+const UA = `Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${CHROME_RED} Safari/537.36`;
+const MOBILE_UA = `Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${CHROME_RED} Mobile Safari/537.36`;
 const isMobileSite = (h) => false;   // fitur "Tampilan situs seluler" dihapus (digantikan Mode perangkat); daftar lama di pengaturan diabaikan
 
 /* ---------- Proteksi file lokal ---------- */
@@ -95,6 +97,14 @@ function handleAlethra(req) {
 /* ---------- Sesi ---------- */
 const CHROME_MAJOR = String(CHROME).split('.')[0];
 const CH_BRANDS_HDR = `"Chromium";v="${CHROME_MAJOR}", "Google Chrome";v="${CHROME_MAJOR}", "Not_A Brand";v="24"`;
+/* ---------- Cloudflare Safe Mode (mengikuti versi Android) ----------
+ * Selama verifikasi Cloudflare berjalan, Alethra tidak boleh memblokir, menyuntik, atau mengubah apa pun pada tab itu. */
+const CF_SAFE_MS = 45000;
+const cfUntil = new Map();   // webContentsId -> waktu berakhir
+const cfHostOk = (h) => !!h && (h === 'cloudflare.com' || h.endsWith('.cloudflare.com') || h === 'cloudflareinsights.com' || h.endsWith('.cloudflareinsights.com'));
+function cfIsReq(u) { try { const x = new URL(u); return x.hostname === 'challenges.cloudflare.com' || x.hostname.endsWith('.challenges.cloudflare.com') || x.pathname.startsWith('/cdn-cgi/challenge-platform') || x.pathname.startsWith('/cdn-cgi/l/chk_') || x.search.includes('__cf_chl_'); } catch { return false; } }
+const cfTouch = (id) => { if (id != null) cfUntil.set(id, Date.now() + CF_SAFE_MS); };
+const cfActive = (id) => id != null && (cfUntil.get(id) || 0) > Date.now();
 const sessionsDone = new Set();
 function tabOfReq(d) { return d.webContentsId ? ctx.tabs.find(t => t.view.webContents.id === d.webContentsId) : null; }
 function setupSession(ses, incog) {
@@ -109,6 +119,8 @@ function setupSession(ses, incog) {
     if (!/^https?:/i.test(u)) return cb({});
     const main = d.resourceType === 'mainFrame';
     let host; try { host = new URL(u).hostname.toLowerCase(); } catch { return cb({}); }
+    if (cfIsReq(u)) { cfTouch(d.webContentsId); return cb({}); }      // milik Cloudflare: jangan disentuh
+    if (cfHostOk(host) || cfActive(d.webContentsId)) return cb({});   // selama verifikasi: tidak ada pemblokiran
     if (main && u.startsWith('http:') && setting('httpsOnly') && !/^(localhost|\d+\.\d+\.\d+\.\d+|.*\.local)$/.test(host)) {
       const t = tabOfReq(d); if (t) t.upgraded = u;
       return cb({ redirectURL: 'https://' + u.slice(7) });
@@ -135,7 +147,8 @@ function setupSession(ses, incog) {
   ses.webRequest.onBeforeSendHeaders((d, cb) => {
     const h = d.requestHeaders;
     if (!/^https?:/i.test(d.url)) return cb({ requestHeaders: h });
-    if (setting('dnt')) { h['DNT'] = '1'; h['Sec-GPC'] = '1'; }
+    const cfOn = cfActive(d.webContentsId) || cfIsReq(d.url);
+    if (!cfOn && setting('dnt')) { h['DNT'] = '1'; h['Sec-GPC'] = '1'; }
     // Samakan header Client Hints dengan Chrome asli HANYA untuk Google (login Google).
     // Situs lain (terutama Cloudflare Turnstile) membandingkan header dengan fingerprint asli browser;
     // memalsukannya membuat verifikasi gagal berulang, jadi biarkan nilai bawaan Chromium.
@@ -151,12 +164,15 @@ function setupSession(ses, incog) {
     if (t) {
       const th = U.hostOf(t.url);
       if (isMobileSite(th) || t.emu) h['User-Agent'] = MOBILE_UA;
-      if ((incog || setting('tpc')) && d.resourceType !== 'mainFrame' && th && U.siteOf(U.hostOf(d.url)) !== U.siteOf(th)) delete h['Cookie'];
+      if (!cfOn && (incog || setting('tpc')) && d.resourceType !== 'mainFrame' && th && U.siteOf(U.hostOf(d.url)) !== U.siteOf(th)) delete h['Cookie'];
     }
     cb({ requestHeaders: h });
   });
   ses.webRequest.onHeadersReceived((d, cb) => {
-    if ((incog || setting('tpc')) && d.resourceType !== 'mainFrame' && /^https?:/i.test(d.url)) {
+    try {   // halaman tantangan Cloudflare: cf-mitigated: challenge
+      if (d.resourceType === 'mainFrame' && d.responseHeaders) for (const k of Object.keys(d.responseHeaders)) if (k.toLowerCase() === 'cf-mitigated' && String(d.responseHeaders[k]).includes('challenge')) cfTouch(d.webContentsId);
+    } catch {}
+    if (!cfActive(d.webContentsId) && (incog || setting('tpc')) && d.resourceType !== 'mainFrame' && /^https?:/i.test(d.url)) {
       const t = tabOfReq(d);
       const th = t && U.hostOf(t.url);
       if (th && U.siteOf(U.hostOf(d.url)) !== U.siteOf(th)) {
@@ -424,4 +440,4 @@ function applyDoh() {
 
 module.exports = { CHROME_MAJOR, trOne, mmOne, DEFAULTS, setting, saveSetting, UA, MOBILE_UA, isMobileSite, localOk, offDir, setupSession, getPerm, setPerm, listPerms, PERM_LABEL,
   dlAct, recordSaved, listDownloads, dlSummary, dlPush, dlDir, pwFind, pwPut, dec, enc, initTranslate, saveOffline, exportBookmarksHtml, importBookmarksHtml,
-  verifyPin, setPin, hashPin, clearData, applyDoh, EXT };
+  verifyPin, setPin, hashPin, clearData, applyDoh, EXT, cfActive, cfTouch, cfIsReq };

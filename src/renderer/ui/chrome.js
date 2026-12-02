@@ -43,9 +43,15 @@
       const fv = document.createElement('div'); fv.className = 'fv';
       if (t.loading) fv.innerHTML = '<div class="spin"></div>';
       else if (t.incog) fv.innerHTML = ICON('incog');
-      else if (t.icon) { const im = new Image(); im.onerror = () => { fv.textContent = (t.title || '?')[0].toUpperCase(); }; im.src = t.icon; fv.appendChild(im); }
       else if (t.internal) fv.innerHTML = LOGO(15);
-      else fv.textContent = (t.title || '?')[0].toUpperCase();
+      else {
+        // ikon situs: favicon halaman → (bila gagal / belum ada) layanan favicon berdasarkan domain → huruf pertama
+        const letter = () => { fv.textContent = (t.title || '?')[0].toUpperCase(); };
+        let host = ''; try { host = /^https?:/i.test(t.url) ? new URL(t.url).hostname : ''; } catch {}
+        const viaHost = () => { if (!host) return letter(); const g = new Image(); g.onerror = letter; g.src = 'https://www.google.com/s2/favicons?domain=' + encodeURIComponent(host) + '&sz=32'; fv.textContent = ''; fv.appendChild(g); };
+        if (t.icon) { const im = new Image(); im.onerror = viaHost; im.src = t.icon; fv.appendChild(im); }
+        else viaHost();
+      }
       d.appendChild(fv);
       const tt = document.createElement('div'); tt.className = 'tt'; tt.textContent = t.title || t.url || 'Tab baru'; d.appendChild(tt);
       if (t.audible || t.muted) { const a = document.createElement('button'); a.className = 'au'; a.innerHTML = ICON(t.muted ? 'mute' : 'volume'); a.title = t.muted ? 'Aktifkan suara' : 'Bisukan tab'; a.onclick = e => { e.stopPropagation(); api('tab.mute', t.id); }; d.appendChild(a); }
