@@ -144,7 +144,7 @@ function emuCycle(t) {
   const cur = t.emu ? EMU.findIndex(x => x.name === t.emu.name) : -1;
   t.emu = EMU[cur + 1] || null; t._emuKey = '';
   if (!t.emu) { try { wc.disableDeviceEmulation(); } catch {} }
-  try { wc.setUserAgent(t.emu || SV.isMobileSite(U.hostOf(t.url)) ? SV.MOBILE_UA : SV.UA); } catch {}
+  try { SV.applyUa(wc, !!(t.emu || SV.isMobileSite(U.hostOf(t.url)))); } catch {}
   layout(); pushTabs();
   ctx.toast(t.emu ? 'Mode perangkat: ' + t.emu.name + ' (' + t.emu.w + '×' + t.emu.h + ')' : 'Mode perangkat dimatikan');
   wc.reloadIgnoringCache();
@@ -268,6 +268,7 @@ function createTab(url, o = {}) {
   const view = new WebContentsView({ webPreferences: { partition: part, sandbox: true, contextIsolation: true, nodeIntegration: false, preload: path.join(__dirname, '..', 'preload', 'page.js'), spellcheck: true, webSecurity: true, allowRunningInsecureContent: false } });
   view.setBackgroundColor('#00000000');
   const t = { id: ++pageId, view, incog, title: 'Tab baru', url: url || '', icon: '', loading: false, audible: false, muted: false, trOn: false, find: '', pinned: !!o.pinned, group: null, last: Date.now() };
+  try { SV.applyUa(view.webContents, SV.isMobileSite(U.hostOf(url || ''))); } catch {}   // identitas Chrome konsisten sejak navigasi pertama
   let idx = o.index == null ? ctx.tabs.length : o.index;
   const pc = pinnedCount();
   idx = t.pinned ? Math.min(idx, pc) : Math.max(idx, pc);          // tab sematan hanya di area kiri, tab biasa di sisanya
@@ -392,7 +393,7 @@ function wire(t) {
   const onNav = (_e, url) => {
     t.url = url;
     const h = U.hostOf(url);
-    if (h) { const z = (setting('zoomMap') || {})[h]; wc.setZoomFactor(z || 1); try { wc.setUserAgent(SV.isMobileSite(h) || t.emu ? SV.MOBILE_UA : SV.UA); } catch {} }
+    if (h) { const z = (setting('zoomMap') || {})[h]; wc.setZoomFactor(z || 1); try { SV.applyUa(wc, !!(SV.isMobileSite(h) || t.emu)); } catch {} }
     addHistory(t, url); pushTabs();
   };
   wc.on('did-navigate', onNav);
@@ -1169,7 +1170,7 @@ function miniWebEnsure() {
   miniWeb = new WebContentsView({ webPreferences: { partition: PERSIST, sandbox: true, contextIsolation: true, nodeIntegration: false, preload: path.join(__dirname, '..', 'preload', 'page.js'), spellcheck: true, webSecurity: true, allowRunningInsecureContent: false } });
   miniWeb.setBackgroundColor('#ffffffff'); miniWeb.setVisible(false);
   const wc = miniWeb.webContents;
-  try { wc.setUserAgent(miniSt.mobile ? SV.MOBILE_UA : SV.UA); } catch {}
+  try { SV.applyUa(wc, !!miniSt.mobile); } catch {}
   wc.setWindowOpenHandler((d) => { if (/^https?:/i.test(d.url)) miniGo(d.url); return { action: 'deny' }; });   // tautan target=_blank tetap di dalam mini browser
   const guard = (e, url) => { if (!/^https?:/i.test(url) && !/^data:text\/html/i.test(url)) e.preventDefault(); };
   wc.on('will-navigate', guard); wc.on('will-redirect', guard);
@@ -1251,7 +1252,7 @@ function miniDrag(ph, dx, dy) {
 }
 function miniSetMobile(on) {
   miniSt.mobile = !!on;
-  if (miniAlive()) { try { miniWeb.webContents.setUserAgent(miniSt.mobile ? SV.MOBILE_UA : SV.UA); if (miniSt.url) miniWeb.webContents.reloadIgnoringCache(); } catch {} }
+  if (miniAlive()) { try { SV.applyUa(miniWeb.webContents, !!miniSt.mobile); if (miniSt.url) miniWeb.webContents.reloadIgnoringCache(); } catch {} }
   miniPush();
 }
 function miniToTab() {   // pindahkan halaman mini ke tab biasa, lalu tutup mini browser

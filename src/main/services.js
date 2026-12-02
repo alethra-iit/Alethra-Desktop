@@ -97,6 +97,36 @@ function handleAlethra(req) {
 /* ---------- Sesi ---------- */
 const CHROME_MAJOR = String(CHROME).split('.')[0];
 const CH_BRANDS_HDR = `"Chromium";v="${CHROME_MAJOR}", "Google Chrome";v="${CHROME_MAJOR}", "Not_A Brand";v="24"`;
+/* ---------- Identitas browser di tingkat mesin (setara setUserAgentMetadata di Android) ----------
+ * UA, header sec-ch-ua*, navigator.userAgentData dan navigator.platform diatur SEKALIGUS lewat Emulation.setUserAgentOverride,
+ * berlaku di semua frame (termasuk iframe Turnstile) dan worker, sehingga konsisten seperti Chrome asli. */
+const uaEngine = new Map();   // webContentsId -> 'd' | 'm' (sudah diterapkan di mesin)
+function uaMeta(mobile) {
+  const major = parseInt(CHROME, 10) || 130, full = String(CHROME);
+  const ch = [' ', '(', ':', '-', '.', '/', ')', ';', '=', '?', '_'], gv = ['8', '99', '24'];
+  const gb = 'Not' + ch[major % 11] + 'A' + ch[(major + 1) % 11] + 'Brand', gver = gv[major % 3];
+  const order = [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]][major % 6];
+  const mk = (cv, g) => { const l = [null, null, null]; l[order[0]] = { brand: gb, version: g }; l[order[1]] = { brand: 'Chromium', version: cv }; l[order[2]] = { brand: 'Google Chrome', version: cv }; return l; };
+  return { brands: mk(String(major), gver), fullVersionList: mk(full, gver + '.0.0.0'), fullVersion: full,
+    platform: mobile ? 'Android' : 'Windows', platformVersion: mobile ? '13.0.0' : '10.0.0', architecture: mobile ? '' : 'x86',
+    model: mobile ? 'K' : '', mobile: !!mobile, bitness: mobile ? '' : '64', wow64: false };
+}
+function applyUa(wc, mobile) {
+  try {
+    const key = mobile ? 'm' : 'd', ua = mobile ? MOBILE_UA : UA;
+    if (!wc || wc.isDestroyed() || uaEngine.get(wc.id) === key) return;
+    const id = wc.id;
+    if (!wc.debugger.isAttached()) {
+      wc.debugger.attach('1.3');
+      wc.debugger.on('detach', () => uaEngine.delete(id));
+      wc.once('destroyed', () => uaEngine.delete(id));
+    }
+    wc.debugger.sendCommand('Emulation.setUserAgentOverride', { userAgent: ua, platform: mobile ? 'Linux armv81' : 'Win32', userAgentMetadata: uaMeta(mobile) })
+      .then(() => uaEngine.set(id, key))
+      .catch(() => { try { wc.setUserAgent(ua); } catch {} });
+  } catch { try { wc.setUserAgent(mobile ? MOBILE_UA : UA); } catch {} }
+}
+
 /* ---------- Cloudflare Safe Mode (mengikuti versi Android) ----------
  * Selama verifikasi Cloudflare berjalan, Alethra tidak boleh memblokir, menyuntik, atau mengubah apa pun pada tab itu. */
 const CF_SAFE_MS = 45000;
@@ -153,7 +183,9 @@ function setupSession(ses, incog) {
     // Situs lain (terutama Cloudflare Turnstile) membandingkan header dengan fingerprint asli browser;
     // memalsukannya membuat verifikasi gagal berulang, jadi biarkan nilai bawaan Chromium.
     const mob = !!(isMobileSite(U.hostOf(d.url)) || (tabOfReq(d) || {}).emu);
-    if (U.matchDomain(U.hostOf(d.url), ['google.com', 'gstatic.com', 'googleapis.com', 'youtube.com', 'googleusercontent.com'])) {
+    const engOk = uaEngine.has(d.webContentsId);
+    if (engOk) { /* identitas sudah diatur di mesin: jangan ubah header */ }
+    else if (U.matchDomain(U.hostOf(d.url), ['google.com', 'gstatic.com', 'googleapis.com', 'youtube.com', 'googleusercontent.com'])) {
       for (const k of Object.keys(h)) if (/^sec-ch-ua/i.test(k)) delete h[k];
       h['sec-ch-ua'] = CH_BRANDS_HDR; h['sec-ch-ua-mobile'] = mob ? '?1' : '?0'; h['sec-ch-ua-platform'] = mob ? '"Android"' : '"Windows"';
     } else if (mob) {
@@ -163,7 +195,7 @@ function setupSession(ses, incog) {
     const t = tabOfReq(d);
     if (t) {
       const th = U.hostOf(t.url);
-      if (isMobileSite(th) || t.emu) h['User-Agent'] = MOBILE_UA;
+      if (!engOk && (isMobileSite(th) || t.emu)) h['User-Agent'] = MOBILE_UA;
       if (!cfOn && (incog || setting('tpc')) && d.resourceType !== 'mainFrame' && th && U.siteOf(U.hostOf(d.url)) !== U.siteOf(th)) delete h['Cookie'];
     }
     cb({ requestHeaders: h });
@@ -440,4 +472,4 @@ function applyDoh() {
 
 module.exports = { CHROME_MAJOR, trOne, mmOne, DEFAULTS, setting, saveSetting, UA, MOBILE_UA, isMobileSite, localOk, offDir, setupSession, getPerm, setPerm, listPerms, PERM_LABEL,
   dlAct, recordSaved, listDownloads, dlSummary, dlPush, dlDir, pwFind, pwPut, dec, enc, initTranslate, saveOffline, exportBookmarksHtml, importBookmarksHtml,
-  verifyPin, setPin, hashPin, clearData, applyDoh, EXT, cfActive, cfTouch, cfIsReq };
+  verifyPin, setPin, hashPin, clearData, applyDoh, EXT, cfActive, cfTouch, cfIsReq, applyUa };
