@@ -114,6 +114,7 @@ function uaMeta(mobile) {
 function applyUa(wc, mobile) {
   try {
     const key = mobile ? 'm' : 'd', ua = mobile ? MOBILE_UA : UA;
+    if (process.env.ALETHRA_NO_CDP) { wc.setUserAgent(ua); return; }   // uji A/B: tanpa DevTools protocol
     if (!wc || wc.isDestroyed() || uaEngine.get(wc.id) === key) return;
     const id = wc.id;
     if (!wc.debugger.isAttached()) {

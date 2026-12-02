@@ -431,6 +431,10 @@ function wire(t) {
     if (r && r.u !== undefined) cb(r.u, r.p); else cb();
   });
   wc.on('before-input-event', (e, input) => { if (shortcut(e, input)) e.preventDefault(); });
+  wc.on('console-message', (e, _lvl, msg0) => {   // Turnstile gagal (600xxx/300xxx): beri tahu cara mengambil log
+    try { const msg = (e && e.message != null) ? e.message : msg0;   // Electron baru: pesan ada di event.message
+      if (/turnstile|challenges\.cloudflare/i.test(String(msg)) && /\b[36]00\d{3}\b/.test(String(msg)) && Date.now() - (t._cfToast || 0) > 60000) { t._cfToast = Date.now(); ctx.toast('Verifikasi Cloudflare gagal. Tekan Ctrl+Alt+Shift+C untuk log diagnostik'); } } catch {}
+  });
   wc.on('focus', () => { closePopups(); if (inSplit(t.id) && t.id !== activeId && !htmlFs) paneFocus(t.id); });
   wc.on('context-menu', (_e, p) => showContextMenu(t, p));
   wc.on('devtools-opened', () => {
@@ -760,7 +764,7 @@ async function cfShowReport(t) {
   const wc = t.view.webContents; const L = SV.cfLogGet();
   let probe = '(halaman tidak merespons)';
   try {
-    probe = await wc.executeJavaScript(`(async()=>{const o={};try{o.ua=navigator.userAgent;o.platform=navigator.platform;o.webdriver=navigator.webdriver;o.lang=navigator.languages&&navigator.languages.join(',');o.hw=navigator.hardwareConcurrency;o.mem=navigator.deviceMemory;o.chrome=typeof window.chrome;o.plugins=navigator.plugins.length;o.tz=Intl.DateTimeFormat().resolvedOptions().timeZone;o.touch=navigator.maxTouchPoints;o.screen=screen.width+'x'+screen.height+'@'+devicePixelRatio;
+    probe = await wc.executeJavaScript(`(async()=>{const o={};try{o.ua=navigator.userAgent;o.platform=navigator.platform;o.webdriver=navigator.webdriver;o.lang=navigator.languages&&navigator.languages.join(',');o.hw=navigator.hardwareConcurrency;o.mem=navigator.deviceMemory;o.chrome=typeof window.chrome;o.plugins=navigator.plugins.length;o.tz=Intl.DateTimeFormat().resolvedOptions().timeZone;o.outIn=[outerWidth,innerWidth,outerHeight,innerHeight].join('/');o.mime=navigator.mimeTypes.length;o.pdf=navigator.pdfViewerEnabled;o.chromeKeys=window.chrome?Object.keys(window.chrome).join(','):'-';o.notif=typeof Notification!=='undefined'?Notification.permission:'-';o.conn=navigator.connection?navigator.connection.effectiveType+'/'+navigator.connection.rtt:'-';o.globals=Object.getOwnPropertyNames(window).filter(k=>/alethra|alstt|electron|require|process|nightmare|phantom|webdriver/i.test(k)).join(',');o.touch=navigator.maxTouchPoints;o.screen=screen.width+'x'+screen.height+'@'+devicePixelRatio;
 try{const u=navigator.userAgentData;o.uad=u?{brands:u.brands,mobile:u.mobile,platform:u.platform,high:await u.getHighEntropyValues(['platformVersion','architecture','bitness','fullVersionList','model'])}:'TIDAK ADA'}catch(e){o.uad='err '+e}
 try{const c=document.createElement('canvas').getContext('webgl');const x=c.getExtension('WEBGL_debug_renderer_info');o.gl=x?c.getParameter(x.UNMASKED_RENDERER_WEBGL):'no-ext'}catch(e){o.gl='err'}
 try{o.worker=await new Promise(r=>{const b=new Blob(['postMessage(navigator.userAgent+"|"+(navigator.userAgentData?navigator.userAgentData.brands.map(x=>x.brand+x.version).join(","):"none"))']);const w=new Worker(URL.createObjectURL(b));w.onmessage=e=>r(e.data);setTimeout(()=>r('timeout'),1500)})}catch(e){o.worker='err'}
